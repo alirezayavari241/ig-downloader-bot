@@ -60,13 +60,18 @@ def embed_download(url, out, progress=None):
 
 
 def download(url, out, progress=None):
-    try:
-        files, caption = embed_download(url, out, progress)
-        if files:
-            return files, caption
-    except Exception as e:
-        print("embed fail", e, flush=True)
-        caption = ""
+    caption = ""
+    for attempt in range(3):
+        try:
+            for f in os.listdir(out):
+                os.remove(os.path.join(out, f))
+            files, caption = embed_download(url, out, progress)
+            if files:
+                return files, caption
+            break
+        except Exception as e:
+            print("embed fail", attempt, e, flush=True)
+            time.sleep(2)
     for c in (
         [sys.executable, "-m", "yt_dlp", "-o", os.path.join(out, "%(id)s.%(ext)s"), "--no-playlist", url],
         [sys.executable, "-m", "gallery_dl", "-D", out, url],
@@ -93,14 +98,24 @@ def send_file(chat, path, caption="", reply_to=None):
         return None
     method, field = ("sendVideo", "video") if is_video(path) else ("sendPhoto", "photo")
     data = {"chat_id": chat, "caption": caption}
+    if is_video(path):
+        data["supports_streaming"] = "true"
     if reply_to:
         data["reply_parameters"] = '{"message_id": %d, "allow_sending_without_reply": true}' % reply_to
-    with open(path, "rb") as f:
-        r = call(method, data=data, files={field: f})
-    if not r.ok:
-        with open(path, "rb") as f:
-            r = call("sendDocument", data=data, files={"document": f})
-    return r.json().get("result")
+    r = None
+    for attempt in range(4):
+        try:
+            with open(path, "rb") as f:
+                r = call(method, data=data, files={field: f})
+            if not r.ok and method != "sendDocument":
+                with open(path, "rb") as f:
+                    r = call("sendDocument", data=data, files={"document": f})
+            if r.ok:
+                break
+        except Exception as e:
+            print("upload fail", attempt, e, flush=True)
+            time.sleep(3)
+    return r.json().get("result") if r is not None and r.ok else None
 
 
 def edit_text(chat, mid, text):
@@ -144,8 +159,13 @@ def handle_message(msg):
             edit_text(chat, mid, "❌ دانلود نشد (شاید پست خصوصی است یا لینک اشتباه).")
             return
         edit_text(chat, mid, "📤 در حال ارسال...")
+        sent = 0
         for i, f in enumerate(files[:10]):
-            send_file(chat, f, caption if i == 0 else "", msg["message_id"] if i == 0 else None)
+            if send_file(chat, f, caption if i == 0 else "", msg["message_id"] if i == 0 else None):
+                sent += 1
+        if not sent:
+            edit_text(chat, mid, "❌ ارسال به تلگرام ناموفق بود (چند بار تلاش شد).")
+            return
         call("deleteMessage", data={"chat_id": chat, "message_id": mid})
     except Exception as e:
         edit_text(chat, mid, f"❌ خطا: {e}")
