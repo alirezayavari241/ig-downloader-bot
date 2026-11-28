@@ -5,6 +5,11 @@ API = f"https://api.telegram.org/bot{TOKEN}"
 IG = re.compile(r"https?://(?:www\.)?instagram\.com/(?:[\w.]+/)?(?:p|reel|reels|tv)/[\w\-]+[^\s]*", re.I)
 TT = re.compile(r"https?://(?:(?:www|m|vm|vt)\.)?tiktok\.com/[^\s]+", re.I)
 PIN = re.compile(r"https?://(?:(?:www|[a-z]{2})\.)?pinterest\.[a-z.]+/pin/[^\s]+|https?://pin\.it/[^\s]+", re.I)
+XT = re.compile(r"https?://(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com/(?:i/web/|[\w]+/)status/\d+[^\s]*", re.I)
+SC = re.compile(r"https?://(?:(?:www|m|on)\.)?soundcloud\.com/[^\s]+|https?://soundcloud\.app\.goo\.gl/[^\s]+", re.I)
+SP = re.compile(r"https?://open\.spotify\.com/(?:intl-[a-z]+/)?track/\w+[^\s]*|https?://spotify\.link/[^\s]+", re.I)
+AUDIO = {".mp3", ".m4a", ".opus", ".ogg"}
+AUDIO_META = {}  # path -> (title, performer)
 VIDEO = {".mp4", ".mov", ".webm", ".mkv"}
 IMAGE = {".jpg", ".jpeg", ".png", ".webp"}
 MAX = 49 * 1024 * 1024
@@ -14,14 +19,15 @@ LANG = {}  # user_id -> "fa" | "en" (kept in memory; default fa)
 TX = {
     "fa": {
         "pick": "🌐 زبانت رو انتخاب کن / Choose your language",
-        "help": ("📥 *دانلودر اینستاگرام، تیک‌تاک و پینترست*\n\n"
-                 "لینک *عمومی* اینستاگرام (پست، ریل، IGTV)، تیک‌تاک یا پینترست رو برام بفرست تا ویدیو یا عکسش رو همراه کپشن برات بفرستم.\n\n"
+        "help": ("📥 *دانلودر اینستاگرام، تیک‌تاک، پینترست، ایکس، ساندکلاد و اسپاتیفای*\n\n"
+                 "لینک *عمومی* اینستاگرام (پست، ریل، IGTV)، تیک‌تاک، پینترست، ایکس (توییتر)، ساندکلاد یا یه آهنگ اسپاتیفای رو برام بفرست تا ویدیو، عکس یا آهنگش رو برات بفرستم.\n\n"
                  "• *پیوی:* فقط لینک رو بفرست.\n"
                  "• *گروه:* منو اد کن و ادمین کن؛ هر لینکی بیاد خودم دانلودش می‌کنم.\n"
                  "• *هرجای دیگه، بدون اد کردن من:* بنویس `@HedexDl_bot لینک` و روی گزینه‌ی «دانلود و ارسال» بزن.\n\n"
+                 "🎵 اسپاتیفای: فقط لینک تک‌آهنگ؛ آهنگ رو از روی اسم و خواننده تو ساندکلاد/یوتیوب پیدا می‌کنم، پس ممکنه نسخه‌ش با اصلی کمی فرق داشته باشه.\n"
                  "⚠️ پست‌های پرایوت رو نمی‌تونم دانلود کنم و حجم فایل هم نباید بیشتر از ۵۰ مگابایت باشه.\n"
                  "برای عوض کردن زبان /language رو بزن."),
-        "send_link": "لینک یه پست عمومی اینستاگرام، تیک‌تاک یا پینترست رو بفرست.",
+        "send_link": "لینک یه پست عمومی اینستاگرام، تیک‌تاک، پینترست، ایکس یا ساندکلاد، یا لینک یه آهنگ اسپاتیفای رو بفرست.",
         "dl": "⏳ دارم دانلود می‌کنم... {p}٪",
         "sending": "📤 دارم می‌فرستم...",
         "fail": "❌ دانلود نشد؛ شاید پست پرایوته یا لینک اشتباهه.",
@@ -34,14 +40,15 @@ TX = {
     },
     "en": {
         "pick": "🌐 زبان را انتخاب کن / Choose your language",
-        "help": ("📥 *Instagram, TikTok & Pinterest Downloader*\n\n"
-                 "Send a link to a *public* Instagram post/reel/IGTV, TikTok or Pinterest pin and I'll send you the video/photo with its caption.\n\n"
+        "help": ("📥 *Instagram, TikTok, Pinterest, X, SoundCloud & Spotify Downloader*\n\n"
+                 "Send a link to a *public* Instagram post/reel/IGTV, TikTok, Pinterest pin, X (Twitter) post, SoundCloud track or a Spotify track and I'll send you the video, photo or song.\n\n"
                  "• *Private chat:* just send the link.\n"
                  "• *Groups:* add me and make me admin; I'll download every link automatically.\n"
                  "• *Anywhere, without adding me:* type `@HedexDl_bot link` and tap the Download result.\n\n"
+                 "🎵 Spotify: single track links only; I find the song by title and artist on SoundCloud/YouTube, so it may differ slightly from the original.\n"
                  "⚠️ Private posts aren't supported and files are limited to 50 MB.\n"
                  "Change language with /language."),
-        "send_link": "Send a link to a public Instagram, TikTok or Pinterest post.",
+        "send_link": "Send a link to a public Instagram, TikTok, Pinterest, X or SoundCloud post, or a Spotify track.",
         "dl": "⏳ Downloading... {p}%",
         "sending": "📤 Sending...",
         "fail": "❌ Download failed (the post may be private or the link is wrong).",
@@ -66,7 +73,7 @@ def lang_keyboard():
 
 
 def find_link(text):
-    for rx in (IG, TT, PIN):
+    for rx in (IG, TT, PIN, XT, SC, SP):
         m = rx.search(text or "")
         if m:
             return m.group(0)
@@ -171,7 +178,8 @@ def ytdlp_download(url, out, progress=None):
         info = y.extract_info(url, download=True)
     who = info.get("uploader") or info.get("channel") or ""
     desc = info.get("description") or info.get("title") or ""
-    cap = (f"🎵 {who}\n\n" if who else "") + desc
+    icon = "𝕏" if XT.search(url) else "🎵"
+    cap = (f"{icon} {who}\n\n" if who else "") + desc
     return short(cap)
 
 
@@ -192,7 +200,76 @@ def gallery_download(url, out):
 
 def list_media(out):
     fs = [os.path.join(out, f) for f in sorted(os.listdir(out))]
-    return [f for f in fs if os.path.splitext(f)[1].lower() in VIDEO | IMAGE]
+    return [f for f in fs if os.path.splitext(f)[1].lower() in VIDEO | IMAGE | AUDIO]
+
+
+def audio_download(url, out, progress=None, meta=None):
+    import yt_dlp
+
+    def hook(d):
+        if d.get("status") == "downloading" and progress:
+            tot = d.get("total_bytes") or d.get("total_bytes_estimate")
+            if tot:
+                progress(int(d["downloaded_bytes"] * 100 / tot))
+
+    opts = {"outtmpl": os.path.join(out, "%(id)s.%(ext)s"), "noplaylist": True, "playlist_items": "1", "quiet": True,
+            "noprogress": True, "no_warnings": True, "progress_hooks": [hook], "format": "bestaudio/best",
+            "socket_timeout": 30, "retries": 5,
+            "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}]}
+    with yt_dlp.YoutubeDL(opts) as y:
+        info = y.extract_info(url, download=True)
+    if info.get("entries"):
+        info = info["entries"][0]
+    title = (meta or {}).get("title") or info.get("track") or info.get("title") or ""
+    who = (meta or {}).get("artist") or info.get("artist") or info.get("uploader") or ""
+    for f in os.listdir(out):
+        if f.lower().endswith(".mp3"):
+            AUDIO_META[os.path.join(out, f)] = (title[:64], who[:64])
+    return short(f"🎵 {who} — {title}" if who else f"🎵 {title}")
+
+
+def spotify_meta(url):
+    if "spotify.link" in url:
+        url = requests.get(url, headers=UA, timeout=30, allow_redirects=True).url
+    m = re.search(r"track/(\w+)", url)
+    if not m:
+        return None
+    body = requests.get(f"https://open.spotify.com/embed/track/{m.group(1)}", headers=UA, timeout=30).text
+    n = re.search(r'"name":"((?:[^"\\]|\\.)*)"', body)
+    a = re.search(r'"artists":\[\{"name":"((?:[^"\\]|\\.)*)"', body)
+    d = re.search(r'"duration":(\d+)', body)
+    if not n:
+        return None
+    dec = lambda x: json.loads('"%s"' % x) if x else ""
+    return {"title": dec(n.group(1)), "artist": dec(a.group(1)) if a else "", "duration": int(d.group(1)) / 1000 if d else 0}
+
+
+def spotify_download(url, out, progress=None):
+    import yt_dlp
+    meta = spotify_meta(url)
+    if not meta:
+        return [], ""
+    q = f'{meta["artist"]} {meta["title"]}'.strip()
+    low = meta["title"].lower()
+    for prefix in ("scsearch5", "ytsearch5"):
+        try:
+            with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": True, "socket_timeout": 30}) as y:
+                res = y.extract_info(f"{prefix}:{q}", download=False)
+            cands = [e for e in (res.get("entries") or []) if e and e.get("url")]
+            good = [e for e in cands if low.split(" (")[0].split(" - ")[0] in (e.get("title") or "").lower()]
+            if meta["duration"]:
+                near = [e for e in good if e.get("duration") and abs(e["duration"] - meta["duration"]) <= 12]
+                good = near or []
+            for e in good[:2]:
+                try:
+                    cap = audio_download(e["url"], out, progress, meta)
+                    if list_media(out):
+                        return list_media(out), cap + "\n🔗 " + url.split("?")[0]
+                except Exception as ex:
+                    print("spotify src fail", prefix, str(ex)[:150], flush=True)
+        except Exception as ex:
+            print("spotify search fail", prefix, str(ex)[:150], flush=True)
+    return [], ""
 
 
 def generic_download(url, out, progress=None):
@@ -213,6 +290,17 @@ def generic_download(url, out, progress=None):
 def download(url, out, progress=None):
     if IG.match(url):
         return ig_download(url, out, progress)
+    if SP.match(url):
+        return spotify_download(url, out, progress)
+    if SC.match(url):
+        if "/sets/" in url:
+            return [], ""
+        try:
+            cap = audio_download(url, out, progress)
+        except Exception as e:
+            print("soundcloud fail", str(e)[:200], flush=True)
+            return [], ""
+        return list_media(out), cap
     return generic_download(url, out, progress)
 
 
@@ -225,8 +313,11 @@ def send_file(chat, path, caption="", reply_to=None, uid=None):
     if os.path.getsize(path) > MAX:
         call("sendMessage", json={"chat_id": chat, "text": t(uid or chat, "big")})
         return None
-    method, field = ("sendVideo", "video") if is_video(path) else ("sendPhoto", "photo")
+    audio = os.path.splitext(path)[1].lower() in AUDIO
+    method, field = ("sendAudio", "audio") if audio else ("sendVideo", "video") if is_video(path) else ("sendPhoto", "photo")
     data = {"chat_id": chat, "caption": caption}
+    if audio and path in AUDIO_META:
+        data["title"], data["performer"] = AUDIO_META[path]
     if is_video(path):
         data["supports_streaming"] = "true"
     if reply_to:
@@ -316,7 +407,10 @@ def stats_save():
 
 
 def site_of(url):
-    return "instagram" if IG.search(url) else "tiktok" if TT.search(url) else "pinterest" if PIN.search(url) else "other"
+    for name, rx in (("instagram", IG), ("tiktok", TT), ("pinterest", PIN), ("x", XT), ("soundcloud", SC), ("spotify", SP)):
+        if rx.search(url):
+            return name
+    return "other"
 
 
 def uname(u):
@@ -486,7 +580,9 @@ def handle_chosen(c):
         if not res:
             edit(t(user, "need_start"))
             return
-        if res.get("video"):
+        if res.get("audio"):
+            typ, fid = "audio", res["audio"]["file_id"]
+        elif res.get("video"):
             typ, fid = "video", res["video"]["file_id"]
         elif res.get("photo"):
             typ, fid = "photo", res["photo"][-1]["file_id"]
