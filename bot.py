@@ -288,6 +288,8 @@ def stats_load():
             j = r.json()
             STATS_SHA[0] = j["sha"]
             STATS.update(json.loads(base64.b64decode(j["content"]).decode()))
+            for k, v in STATS.get("lang", {}).items():
+                LANG[int(k)] = v
     except Exception as e:
         print("stats load err", e, flush=True)
 
@@ -509,6 +511,9 @@ def handle_callback(cb):
     if not data.startswith("lang:"):
         return
     LANG[uid] = "en" if data.endswith("en") else "fa"
+    with STATS_LOCK:
+        STATS.setdefault("lang", {})[str(uid)] = LANG[uid]
+        STATS_DIRTY[0] = True
     call("answerCallbackQuery", data={"callback_query_id": cb["id"], "text": t(uid, "set")})
     m = cb.get("message")
     if m:
@@ -516,25 +521,174 @@ def handle_callback(cb):
                                       "text": t(uid, "help"), "parse_mode": "Markdown"})
 
 
+ACTIVE = [0]
+
+
 def run(fn, arg):
-    with SLOTS:
+    with STATS_LOCK:
+        ACTIVE[0] += 1
+    try:
+        with SLOTS:
+            try:
+                fn(arg)
+            except Exception as e:
+                print("handler err", e, flush=True)
+    finally:
+        with STATS_LOCK:
+            ACTIVE[0] -= 1
+
+
+# ---------- leader lock: seamless hand-over between GitHub runs ----------
+ME = "%s-%d" % (os.environ.get("GITHUB_RUN_ID", "local"), int(time.time()))
+STALE = 150
+HANDOFF_AFTER = int(os.environ.get("HANDOFF_AFTER", "19000"))
+LOCK_URL = f"https://api.github.com/repos/{STATS_REPO}/contents/lock.json"
+STOP = threading.Event()           # lost leadership -> exit now
+HANDOFF_READY = threading.Event()  # a fresh successor is waiting
+HANDOFF_ON = [False]
+
+
+def lock_get():
+    r = requests.get(LOCK_URL, headers=GH_H, timeout=30)
+    if r.status_code == 404:
+        return {}, None
+    r.raise_for_status()
+    j = r.json()
+    return json.loads(base64.b64decode(j["content"]).decode()), j["sha"]
+
+
+def lock_put(d, sha):
+    body = {"message": "lock", "content": base64.b64encode(json.dumps(d).encode()).decode()}
+    if sha:
+        body["sha"] = sha
+    r = requests.put(LOCK_URL, headers=GH_H, json=body, timeout=30)
+    return r.ok
+
+
+def lock_update(fn):
+    """read-modify-write with retries; fn(d) returns new d or None to abort"""
+    for i in range(5):
         try:
-            fn(arg)
+            d, sha = lock_get()
+            d = fn(d)
+            if d is None:
+                return None
+            if lock_put(d, sha):
+                return d
         except Exception as e:
-            print("handler err", e, flush=True)
+            print("lock err", e, flush=True)
+        time.sleep(1 + i)
+    return None
 
 
-def main():
-    stats_load()
-    threading.Thread(target=stats_loop, daemon=True).start()
-    me = call("getMe").json()
-    print("bot:", me.get("result", {}).get("username"), flush=True)
-    end = time.time() + int(os.environ["MAX_RUNTIME"]) if os.environ.get("MAX_RUNTIME") else None
+def dispatch_next():
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if not repo:
+        return
+    try:
+        r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/bot.yml/dispatches",
+                          headers=GH_H, json={"ref": os.environ.get("GITHUB_REF_NAME", "main")}, timeout=30)
+        print("dispatch", r.status_code, flush=True)
+    except Exception as e:
+        print("dispatch err", e, flush=True)
+
+
+def acquire(deadline):
+    """block until this instance is leader (True) or should exit (False)"""
+    while time.time() < deadline:
+        try:
+            d, sha = lock_get()
+        except Exception as e:
+            print("lock read err", e, flush=True)
+            time.sleep(5)
+            continue
+        now = time.time()
+        if d.get("owner") == ME:
+            return True
+        if not d.get("owner") or now - d.get("ts", 0) > STALE:
+            if lock_put({"owner": ME, "ts": now}, sha):
+                return True
+            continue
+        if not d.get("handoff"):
+            print("a leader is active; exiting", flush=True)
+            return False
+        nxt = d.get("next")
+        if nxt and nxt != ME and now - d.get("next_ts", 0) < STALE:
+            print("another successor exists; exiting", flush=True)
+            return False
+        d["next"], d["next_ts"] = ME, now
+        lock_put(d, sha)
+        time.sleep(3)
+    return False
+
+
+def heartbeat():
+    while not STOP.is_set():
+        time.sleep(30)
+
+        def f(d):
+            if d.get("owner") != ME:
+                return None
+            d["ts"] = time.time()
+            return d
+
+        try:
+            d, _ = lock_get()
+            if d.get("owner") != ME:
+                print("lost leadership", flush=True)
+                STOP.set()
+                return
+            if d.get("handoff") and d.get("next") and time.time() - d.get("next_ts", 0) < 60:
+                HANDOFF_READY.set()
+        except Exception as e:
+            print("hb read err", e, flush=True)
+            continue
+        lock_update(f)
+
+
+def start_handoff():
+    def f(d):
+        if d.get("owner") != ME:
+            return None
+        d["handoff"] = True
+        d["ts"] = time.time()
+        return d
+
+    if lock_update(f):
+        HANDOFF_ON[0] = True
+        dispatch_next()
+
+
+def finish_handoff():
+    """wait for in-flight work, save stats, give the lock to the successor"""
+    t0 = time.time()
+    while ACTIVE[0] > 0 and time.time() - t0 < 240:
+        time.sleep(2)
+    stats_save()
+
+    def f(d):
+        if d.get("owner") != ME or not d.get("next"):
+            return None
+        return {"owner": d["next"], "ts": time.time()}
+
+    lock_update(f)
+    print("handed over", flush=True)
+
+
+def poll_loop(end, use_lock):
     offset = None
+    started = time.time()
     while not end or time.time() < end:
+        if use_lock:
+            if STOP.is_set():
+                return
+            if not HANDOFF_ON[0] and time.time() - started > HANDOFF_AFTER:
+                start_handoff()
+            if HANDOFF_READY.is_set():
+                break
         try:
             r = requests.get(f"{API}/getUpdates", timeout=60, params={
-                "timeout": 30, "offset": offset,
+                "timeout": 20, "offset": offset,
                 "allowed_updates": '["message","inline_query","chosen_inline_result","callback_query"]'}).json()
             for u in r.get("result", []):
                 offset = u["update_id"] + 1
@@ -544,6 +698,26 @@ def main():
         except Exception as e:
             print("err", e, flush=True)
             time.sleep(3)
+    if use_lock and HANDOFF_READY.is_set():
+        try:  # confirm everything handled so the successor does not repeat it
+            requests.get(f"{API}/getUpdates", timeout=30, params={"timeout": 0, "offset": offset, "limit": 1})
+        except Exception:
+            pass
+        finish_handoff()
+
+
+def main():
+    end = time.time() + int(os.environ["MAX_RUNTIME"]) if os.environ.get("MAX_RUNTIME") else None
+    use_lock = bool(STATS_REPO and STATS_TOKEN and os.environ.get("GITHUB_RUN_ID"))
+    if use_lock:
+        if not acquire(time.time() + 2400):
+            return
+        threading.Thread(target=heartbeat, daemon=True).start()
+    stats_load()
+    threading.Thread(target=stats_loop, daemon=True).start()
+    me = call("getMe").json()
+    print("bot:", me.get("result", {}).get("username"), "leader", ME, flush=True)
+    poll_loop(end, use_lock)
     stats_save()
     time.sleep(1)
 
