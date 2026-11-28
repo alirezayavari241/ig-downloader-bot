@@ -3,6 +3,8 @@ import os, re, sys, time, html, shutil, tempfile, threading, subprocess, request
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 API = f"https://api.telegram.org/bot{TOKEN}"
 IG = re.compile(r"https?://(?:www\.)?instagram\.com/(?:[\w.]+/)?(?:p|reel|reels|tv)/[\w\-]+[^\s]*", re.I)
+TT = re.compile(r"https?://(?:(?:www|m|vm|vt)\.)?tiktok\.com/[^\s]+", re.I)
+PIN = re.compile(r"https?://(?:(?:www|[a-z]{2})\.)?pinterest\.[a-z.]+/pin/[^\s]+|https?://pin\.it/[^\s]+", re.I)
 VIDEO = {".mp4", ".mov", ".webm", ".mkv"}
 IMAGE = {".jpg", ".jpeg", ".png", ".webp"}
 MAX = 49 * 1024 * 1024
@@ -12,14 +14,14 @@ LANG = {}  # user_id -> "fa" | "en" (kept in memory; default fa)
 TX = {
     "fa": {
         "pick": "🌐 زبانت رو انتخاب کن / Choose your language",
-        "help": ("📥 *دانلودر اینستاگرام*\n\n"
-                 "لینک پست، ریل یا IGTV *عمومی* اینستاگرام رو برام بفرست تا ویدیو یا عکسش رو همراه کپشن برات بفرستم.\n\n"
+        "help": ("📥 *دانلودر اینستاگرام، تیک‌تاک و پینترست*\n\n"
+                 "لینک *عمومی* اینستاگرام (پست، ریل، IGTV)، تیک‌تاک یا پینترست رو برام بفرست تا ویدیو یا عکسش رو همراه کپشن برات بفرستم.\n\n"
                  "• *پیوی:* فقط لینک رو بفرست.\n"
                  "• *گروه:* منو اد کن و ادمین کن؛ هر لینکی بیاد خودم دانلودش می‌کنم.\n"
                  "• *هرجای دیگه، بدون اد کردن من:* بنویس `@HedexDl_bot لینک` و روی گزینه‌ی «دانلود و ارسال» بزن.\n\n"
                  "⚠️ پست‌های پرایوت رو نمی‌تونم دانلود کنم و حجم فایل هم نباید بیشتر از ۵۰ مگابایت باشه.\n"
                  "برای عوض کردن زبان /language رو بزن."),
-        "send_link": "لینک یه پست، ریل یا IGTV عمومی اینستاگرام رو بفرست.",
+        "send_link": "لینک یه پست عمومی اینستاگرام، تیک‌تاک یا پینترست رو بفرست.",
         "dl": "⏳ دارم دانلود می‌کنم... {p}٪",
         "sending": "📤 دارم می‌فرستم...",
         "fail": "❌ دانلود نشد؛ شاید پست پرایوته یا لینک اشتباهه.",
@@ -32,14 +34,14 @@ TX = {
     },
     "en": {
         "pick": "🌐 زبان را انتخاب کن / Choose your language",
-        "help": ("📥 *Instagram Downloader*\n\n"
-                 "Send a link to a *public* Instagram post, reel or IGTV and I'll send you the video/photo with its caption.\n\n"
+        "help": ("📥 *Instagram, TikTok & Pinterest Downloader*\n\n"
+                 "Send a link to a *public* Instagram post/reel/IGTV, TikTok or Pinterest pin and I'll send you the video/photo with its caption.\n\n"
                  "• *Private chat:* just send the link.\n"
                  "• *Groups:* add me and make me admin; I'll download every link automatically.\n"
                  "• *Anywhere, without adding me:* type `@HedexDl_bot link` and tap the Download result.\n\n"
                  "⚠️ Private posts aren't supported and files are limited to 50 MB.\n"
                  "Change language with /language."),
-        "send_link": "Send a link to a public Instagram post, reel or IGTV.",
+        "send_link": "Send a link to a public Instagram, TikTok or Pinterest post.",
         "dl": "⏳ Downloading... {p}%",
         "sending": "📤 Sending...",
         "fail": "❌ Download failed (the post may be private or the link is wrong).",
@@ -61,6 +63,14 @@ def t(uid, key, **kw):
 def lang_keyboard():
     return {"inline_keyboard": [[{"text": "🇮🇷 فارسی", "callback_data": "lang:fa"},
                                  {"text": "🇬🇧 English", "callback_data": "lang:en"}]]}
+
+
+def find_link(text):
+    for rx in (IG, TT, PIN):
+        m = rx.search(text or "")
+        if m:
+            return m.group(0)
+    return None
 
 
 def call(method, **kw):
@@ -112,7 +122,7 @@ def embed_download(url, out, progress=None):
     return [path], caption
 
 
-def download(url, out, progress=None):
+def ig_download(url, out, progress=None):
     caption = ""
     for attempt in range(3):
         try:
@@ -138,6 +148,72 @@ def download(url, out, progress=None):
         if files:
             return files, caption
     return [], caption
+
+
+def short(text, n=1020):
+    text = (text or "").strip()
+    return text[:n] + ("…" if len(text) > n else "")
+
+
+def ytdlp_download(url, out, progress=None):
+    import yt_dlp
+
+    def hook(d):
+        if d.get("status") == "downloading" and progress:
+            tot = d.get("total_bytes") or d.get("total_bytes_estimate")
+            if tot:
+                progress(int(d["downloaded_bytes"] * 100 / tot))
+
+    opts = {"outtmpl": os.path.join(out, "%(id)s.%(ext)s"), "noplaylist": True, "quiet": True, "noprogress": True,
+            "no_warnings": True, "progress_hooks": [hook], "format": "b[ext=mp4]/b/bv*+ba",
+            "socket_timeout": 30, "retries": 5}
+    with yt_dlp.YoutubeDL(opts) as y:
+        info = y.extract_info(url, download=True)
+    who = info.get("uploader") or info.get("channel") or ""
+    desc = info.get("description") or info.get("title") or ""
+    cap = (f"🎵 {who}\n\n" if who else "") + desc
+    return short(cap)
+
+
+def gallery_download(url, out):
+    import json, glob
+    subprocess.run([sys.executable, "-m", "gallery_dl", "-D", out, "--write-metadata", url],
+                   capture_output=True, text=True, timeout=300)
+    cap = ""
+    for j in sorted(glob.glob(os.path.join(out, "*.json"))):
+        try:
+            d = json.load(open(j, encoding="utf-8"))
+            cap = cap or (d.get("description") or d.get("title") or "").strip()
+        except Exception:
+            pass
+        os.remove(j)
+    return short(cap)
+
+
+def list_media(out):
+    fs = [os.path.join(out, f) for f in sorted(os.listdir(out))]
+    return [f for f in fs if os.path.splitext(f)[1].lower() in VIDEO | IMAGE]
+
+
+def generic_download(url, out, progress=None):
+    # TikTok / Pinterest: yt-dlp first (videos), gallery-dl second (photos)
+    caption = ""
+    try:
+        caption = ytdlp_download(url, out, progress)
+    except Exception as e:
+        print("yt-dlp fail", str(e)[:200], flush=True)
+    if not list_media(out):
+        try:
+            caption = gallery_download(url, out) or caption
+        except Exception as e:
+            print("gallery-dl fail", str(e)[:200], flush=True)
+    return list_media(out), caption
+
+
+def download(url, out, progress=None):
+    if IG.match(url):
+        return ig_download(url, out, progress)
+    return generic_download(url, out, progress)
 
 
 # ---------- telegram helpers ----------
@@ -206,9 +282,9 @@ def handle_message(msg):
     if cmd == "/help":
         call("sendMessage", json={"chat_id": chat, "text": t(uid, "help"), "parse_mode": "Markdown"})
         return
-    m = IG.search(text)
+    link = find_link(text)
     reply = {"message_id": msg["message_id"], "allow_sending_without_reply": True}
-    if not m:
+    if not link:
         if private:
             call("sendMessage", json={"chat_id": chat, "text": t(uid, "send_link"), "reply_parameters": reply})
         return
@@ -218,7 +294,7 @@ def handle_message(msg):
     mid = r["result"]["message_id"]
     out = tempfile.mkdtemp()
     try:
-        files, caption = download(m.group(0), out, make_progress(lambda x: edit_text(chat, mid, x), uid))
+        files, caption = download(link, out, make_progress(lambda x: edit_text(chat, mid, x), uid))
         if not files:
             edit_text(chat, mid, t(uid, "fail"))
             return
@@ -239,25 +315,25 @@ def handle_message(msg):
 
 # ---------- inline mode: @bot <link> ----------
 def handle_inline_query(q):
-    m = IG.search(q.get("query", ""))
-    if not m:
+    link = find_link(q.get("query", ""))
+    if not link:
         results = []
     else:
         results = [{
             "type": "article",
-            "id": str(abs(hash(m.group(0))))[:32],
+            "id": str(abs(hash(link)))[:32],
             "title": t(q["from"]["id"], "inl_title"),
-            "description": m.group(0)[:80],
+            "description": link[:80],
             "input_message_content": {"message_text": t(q["from"]["id"], "dl", p=0)},
-            "reply_markup": {"inline_keyboard": [[{"text": "اینستاگرام", "url": m.group(0)}]]},
+            "reply_markup": {"inline_keyboard": [[{"text": "🔗 Link", "url": link}]]},
         }]
     call("answerInlineQuery", json={"inline_query_id": q["id"], "results": results, "cache_time": 0, "is_personal": True})
 
 
 def handle_chosen(c):
     imid, user = c.get("inline_message_id"), c["from"]["id"]
-    m = IG.search(c.get("query", ""))
-    if not imid or not m:
+    link = find_link(c.get("query", ""))
+    if not imid or not link:
         return
 
     def edit(text):
@@ -268,7 +344,7 @@ def handle_chosen(c):
 
     out = tempfile.mkdtemp()
     try:
-        files, caption = download(m.group(0), out, make_progress(edit, user))
+        files, caption = download(link, out, make_progress(edit, user))
         if not files:
             edit(t(user, "fail"))
             return
