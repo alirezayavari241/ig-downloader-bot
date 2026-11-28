@@ -266,6 +266,126 @@ def make_progress(edit, uid):
     return progress
 
 
+# ---------- stats (stored in a private GitHub repo) ----------
+import json, base64, datetime
+ADMIN_ID = int(os.environ.get("ADMIN_ID", "0"))
+STATS_REPO = os.environ.get("STATS_REPO", "")
+STATS_TOKEN = os.environ.get("STATS_TOKEN", "")
+STATS = {"total": 0, "fail": 0, "inline": 0, "since": datetime.date.today().isoformat(),
+         "sites": {}, "days": {}, "users": {}, "chats": {}}
+STATS_LOCK = threading.Lock()
+STATS_SHA = [None]
+STATS_DIRTY = [False]
+GH_H = {"Authorization": "Bearer " + STATS_TOKEN, "Accept": "application/vnd.github+json"}
+
+
+def stats_load():
+    if not (STATS_REPO and STATS_TOKEN):
+        return
+    try:
+        r = requests.get(f"https://api.github.com/repos/{STATS_REPO}/contents/stats.json", headers=GH_H, timeout=30)
+        if r.ok:
+            j = r.json()
+            STATS_SHA[0] = j["sha"]
+            STATS.update(json.loads(base64.b64decode(j["content"]).decode()))
+    except Exception as e:
+        print("stats load err", e, flush=True)
+
+
+def stats_save():
+    if not (STATS_REPO and STATS_TOKEN) or not STATS_DIRTY[0]:
+        return
+    with STATS_LOCK:
+        body = json.dumps(STATS, ensure_ascii=False, indent=1).encode()
+        STATS_DIRTY[0] = False
+    try:
+        d = {"message": "stats", "content": base64.b64encode(body).decode()}
+        if STATS_SHA[0]:
+            d["sha"] = STATS_SHA[0]
+        r = requests.put(f"https://api.github.com/repos/{STATS_REPO}/contents/stats.json", headers=GH_H, json=d, timeout=30)
+        if r.ok:
+            STATS_SHA[0] = r.json()["content"]["sha"]
+        else:
+            STATS_DIRTY[0] = True
+            print("stats save err", r.status_code, flush=True)
+    except Exception as e:
+        STATS_DIRTY[0] = True
+        print("stats save err", e, flush=True)
+
+
+def site_of(url):
+    return "instagram" if IG.search(url) else "tiktok" if TT.search(url) else "pinterest" if PIN.search(url) else "other"
+
+
+def uname(u):
+    return (("@" + u["username"]) if u.get("username") else (u.get("first_name") or "") + " " + str(u.get("id", ""))).strip()
+
+
+def stat_seen(user, chat=None):
+    if not user:
+        return
+    with STATS_LOCK:
+        e = STATS["users"].setdefault(str(user["id"]), {"n": 0, "name": ""})
+        e["name"] = uname(user)
+        if chat and chat.get("type") != "private":
+            c = STATS["chats"].setdefault(str(chat["id"]), {"n": 0, "title": ""})
+            c["title"] = chat.get("title", "")
+        STATS_DIRTY[0] = True
+
+
+def stat_dl(link, user, chat=None, ok=True, inline=False):
+    with STATS_LOCK:
+        if not ok:
+            STATS["fail"] += 1
+        else:
+            STATS["total"] += 1
+            day = datetime.date.today().isoformat()
+            STATS["days"][day] = STATS["days"].get(day, 0) + 1
+            site = site_of(link)
+            STATS["sites"][site] = STATS["sites"].get(site, 0) + 1
+            if inline:
+                STATS["inline"] += 1
+            if user:
+                e = STATS["users"].setdefault(str(user["id"]), {"n": 0, "name": ""})
+                e["n"] += 1
+                e["name"] = uname(user)
+            if chat and chat.get("type") != "private":
+                c = STATS["chats"].setdefault(str(chat["id"]), {"n": 0, "title": ""})
+                c["n"] += 1
+                c["title"] = chat.get("title", "")
+        STATS_DIRTY[0] = True
+
+
+def stats_text():
+    with STATS_LOCK:
+        S = json.loads(json.dumps(STATS))
+    today = datetime.date.today()
+    day = lambda i: S["days"].get((today - datetime.timedelta(days=i)).isoformat(), 0)
+    week = sum(day(i) for i in range(7))
+    month = sum(day(i) for i in range(30))
+    top_u = sorted(S["users"].items(), key=lambda x: -x[1]["n"])[:5]
+    top_c = sorted(S["chats"].items(), key=lambda x: -x[1]["n"])[:5]
+    L = ["📊 آمار ربات (از %s)" % S["since"], "",
+         "✅ کل دانلودها: %d" % S["total"],
+         "📅 امروز: %d | دیروز: %d" % (day(0), day(1)),
+         "🗓 ۷ روز اخیر: %d | ۳۰ روز اخیر: %d" % (week, month),
+         "❌ خطاها: %d" % S["fail"],
+         "🔎 اینلاین: %d" % S["inline"], "",
+         "🌐 سرویس‌ها: " + "، ".join("%s %d" % (k, v) for k, v in S["sites"].items()),
+         "👥 کاربران: %d | گروه‌ها: %d" % (len(S["users"]), len(S["chats"]))]
+    if top_u:
+        L += ["", "🏆 فعال‌ترین کاربران:"] + ["%s: %d" % (v["name"], v["n"]) for k, v in top_u if v["n"]]
+    if top_c:
+        L += ["", "💬 فعال‌ترین گروه‌ها:"] + ["%s: %d" % (v["title"] or k, v["n"]) for k, v in top_c if v["n"]]
+    return chr(10).join(L)
+
+
+def stats_loop():
+    while True:
+        time.sleep(60)
+        stats_save()
+
+
 # ---------- chat messages (private + groups) ----------
 def handle_message(msg):
     chat = msg["chat"]["id"]
@@ -273,6 +393,12 @@ def handle_message(msg):
     uid = (msg.get("from") or {}).get("id", chat)
     text = msg.get("text") or msg.get("caption") or ""
     cmd = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
+    stat_seen(msg.get("from"), msg["chat"])
+    if cmd == "/stats":
+        if uid == ADMIN_ID:
+            stats_save()
+            call("sendMessage", json={"chat_id": chat, "text": stats_text()})
+        return
     if cmd in ("/start", "/language", "/lang"):
         if cmd == "/start" and uid in LANG:
             call("sendMessage", json={"chat_id": chat, "text": t(uid, "help"), "parse_mode": "Markdown"})
@@ -296,6 +422,7 @@ def handle_message(msg):
     try:
         files, caption = download(link, out, make_progress(lambda x: edit_text(chat, mid, x), uid))
         if not files:
+            stat_dl(link, msg.get("from"), msg["chat"], ok=False)
             edit_text(chat, mid, t(uid, "fail"))
             return
         edit_text(chat, mid, t(uid, "sending"))
@@ -306,8 +433,10 @@ def handle_message(msg):
         if not sent:
             edit_text(chat, mid, t(uid, "up_fail"))
             return
+        stat_dl(link, msg.get("from"), msg["chat"])
         call("deleteMessage", data={"chat_id": chat, "message_id": mid})
     except Exception as e:
+        stat_dl(link, msg.get("from"), msg["chat"], ok=False)
         edit_text(chat, mid, t(uid, "err", e=e))
     finally:
         shutil.rmtree(out, ignore_errors=True)
@@ -346,6 +475,7 @@ def handle_chosen(c):
     try:
         files, caption = download(link, out, make_progress(edit, user))
         if not files:
+            stat_dl(link, c["from"], ok=False)
             edit(t(user, "fail"))
             return
         edit(t(user, "sending"))
@@ -363,6 +493,7 @@ def handle_chosen(c):
         import json
         r = call("editMessageMedia", data={"inline_message_id": imid, "media": json.dumps({"type": typ, "media": fid, "caption": caption})})
         if r.ok:
+            stat_dl(link, c["from"], inline=True)
             call("deleteMessage", data={"chat_id": user, "message_id": res["message_id"]})
         else:
             edit("❌ ارسال در اینلاین نشد: " + r.text[:100])
@@ -394,6 +525,8 @@ def run(fn, arg):
 
 
 def main():
+    stats_load()
+    threading.Thread(target=stats_loop, daemon=True).start()
     me = call("getMe").json()
     print("bot:", me.get("result", {}).get("username"), flush=True)
     end = time.time() + int(os.environ["MAX_RUNTIME"]) if os.environ.get("MAX_RUNTIME") else None
@@ -411,6 +544,7 @@ def main():
         except Exception as e:
             print("err", e, flush=True)
             time.sleep(3)
+    stats_save()
     time.sleep(1)
 
 
