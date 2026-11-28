@@ -18,7 +18,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           MAX_RUNTIME: "21000"
-          HANDOFF_AFTER: "240"
+          HANDOFF_AFTER: "19000"
           ADMIN_ID: ${{ secrets.ADMIN_ID }}
           STATS_TOKEN: ${{ secrets.STATS_TOKEN }}
           STATS_REPO: alirezayavari241/ig-bot-stats
