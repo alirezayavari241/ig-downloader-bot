@@ -22,4 +22,5 @@ jobs:
           HANDOFF_AFTER: "19000"
           ADMIN_ID: ${{ secrets.ADMIN_ID }}
           STATS_TOKEN: ${{ secrets.STATS_TOKEN }}
+          RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           STATS_REPO: alirezayavari241/ig-bot-stats
