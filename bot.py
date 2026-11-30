@@ -8,6 +8,7 @@ PIN = re.compile(r"https?://(?:(?:www|[a-z]{2})\.)?pinterest\.[a-z.]+/pin/[^\s]+
 XT = re.compile(r"https?://(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com/(?:i/web/|[\w]+/)status/\d+[^\s]*", re.I)
 SC = re.compile(r"https?://(?:(?:www|m|on)\.)?soundcloud\.com/[^\s]+|https?://soundcloud\.app\.goo\.gl/[^\s]+", re.I)
 SP = re.compile(r"https?://open\.spotify\.com/(?:intl-[a-z]+/)?track/\w+[^\s]*|https?://spotify\.link/[^\s]+", re.I)
+YT = re.compile(r"https?://(?:(?:www|m|music)\.)?youtube\.com/(?:watch\?[^\s]*v=|shorts/|live/)[\w\-]+[^\s]*|https?://youtu\.be/[\w\-]+[^\s]*", re.I)
 AUDIO = {".mp3", ".m4a", ".opus", ".ogg"}
 AUDIO_META = {}  # path -> (title, performer)
 VIDEO = {".mp4", ".mov", ".webm", ".mkv"}
@@ -19,8 +20,10 @@ LANG = {}  # user_id -> "fa" | "en" (kept in memory; default fa)
 TX = {
     "fa": {
         "pick": "🌐 زبانت رو انتخاب کن / Choose your language",
-        "help": ("📥 *دانلودر اینستاگرام، تیک‌تاک، پینترست، ایکس، ساندکلاد و اسپاتیفای*\n\n"
-                 "لینک *عمومی* اینستاگرام (پست، ریل، IGTV)، تیک‌تاک، پینترست، ایکس (توییتر)، ساندکلاد یا یه آهنگ اسپاتیفای رو برام بفرست تا ویدیو، عکس یا آهنگش رو برات بفرستم.\n\n"
+        "help": ("📥 *دانلودر اینستاگرام، تیک‌تاک، یوتیوب، پینترست، ایکس، ساندکلاد و اسپاتیفای*\n\n"
+                 "لینک *عمومی* اینستاگرام (پست، ریل، IGTV)، تیک‌تاک، پینترست، ایکس (توییتر)، یوتیوب، ساندکلاد یا یه آهنگ اسپاتیفای رو برام بفرست تا ویدیو، عکس یا آهنگش رو برات بفرستم.\n\n"
+                 "▶️ یوتیوب: کیفیت (تا ۷۲۰p) یا فقط صدا رو خودت انتخاب می‌کنی.\n"
+                 "🎵 زیر ویدیوهای اینستاگرام، تیک‌تاک و یوتیوب یه دکمه‌ی «پیدا کردن آهنگ» هست که آهنگ پشت ویدیو رو برات پیدا می‌کنه.\n\n"
                  "• *پیوی:* فقط لینک رو بفرست.\n"
                  "• *گروه:* منو اد کن و ادمین کن؛ هر لینکی بیاد خودم دانلودش می‌کنم.\n"
                  "• *هرجای دیگه، بدون اد کردن من:* بنویس `@HedexDl_bot لینک` و روی گزینه‌ی «دانلود و ارسال» بزن.\n\n"
@@ -38,11 +41,25 @@ TX = {
         "inl_title": "⬇️ دانلود و ارسال",
         "set": "✅ زبان: فارسی",
         "btn": "🤖 دانلودر اینستاگرام، تیک‌تاک و ...",
+        "btn_audio": "🎧 فقط صدا (MP3)",
+        "btn_song": "🎵 پیدا کردن آهنگ",
+        "yt_check": "🔎 دارم لینک رو بررسی می‌کنم...",
+        "yt_choose": "▶️ {title}\n⏱ {dur}\n\nچی می‌خوای؟ (حداکثر ۷۲۰p و زیر ۵۰ مگابایت)",
+        "yt_live": "❌ لایو و ویدیوهای خیلی بلند (بیشتر از ۲ ساعت) رو نمی‌تونم دانلود کنم.",
+        "yt_none": "❌ این ویدیو خیلی بلنده و هیچ کیفیتی‌ش زیر ۵۰ مگابایت نمی‌شه.",
+        "yt_notyours": "این دکمه‌ها برای کسیه که لینک رو فرستاده.",
+        "expired": "⌛ این گزینه منقضی شده؛ لینک رو دوباره بفرست.",
+        "song_search": "🔎 دارم آهنگ رو پیدا می‌کنم...",
+        "song_found": "🎵 {title}\n👤 {artist}",
+        "song_none": "🤷 آهنگی پیدا نشد؛ شاید آهنگ ناشناسه یا فقط صحبت و صدای محیطه.",
+        "song_err": "❌ الان شناسایی آهنگ جواب نمی‌ده، چند دقیقه دیگه امتحان کن.",
     },
     "en": {
         "pick": "🌐 زبان را انتخاب کن / Choose your language",
-        "help": ("📥 *Instagram, TikTok, Pinterest, X, SoundCloud & Spotify Downloader*\n\n"
-                 "Send a link to a *public* Instagram post/reel/IGTV, TikTok, Pinterest pin, X (Twitter) post, SoundCloud track or a Spotify track and I'll send you the video, photo or song.\n\n"
+        "help": ("📥 *Instagram, TikTok, YouTube, Pinterest, X, SoundCloud & Spotify Downloader*\n\n"
+                 "Send a link to a *public* Instagram post/reel/IGTV, TikTok, Pinterest pin, X (Twitter) post, YouTube video, SoundCloud track or a Spotify track and I'll send you the video, photo or song.\n\n"
+                 "▶️ YouTube: you pick the quality (up to 720p) or audio only.\n"
+                 "🎵 Under Instagram, TikTok and YouTube videos there's a \"Find the song\" button that identifies the music in the video.\n\n"
                  "• *Private chat:* just send the link.\n"
                  "• *Groups:* add me and make me admin; I'll download every link automatically.\n"
                  "• *Anywhere, without adding me:* type `@HedexDl_bot link` and tap the Download result.\n\n"
@@ -60,6 +77,18 @@ TX = {
         "inl_title": "⬇️ Download & send",
         "set": "✅ Language: English",
         "btn": "🤖 Instagram, TikTok & more downloader",
+        "btn_audio": "🎧 Audio only (MP3)",
+        "btn_song": "🎵 Find the song",
+        "yt_check": "🔎 Checking the link...",
+        "yt_choose": "▶️ {title}\n⏱ {dur}\n\nWhat do you want? (max 720p, under 50 MB)",
+        "yt_live": "❌ Live streams and videos longer than 2 hours aren't supported.",
+        "yt_none": "❌ This video is too long: no quality fits under 50 MB.",
+        "yt_notyours": "These buttons belong to the person who sent the link.",
+        "expired": "⌛ This option has expired; send the link again.",
+        "song_search": "🔎 Looking for the song...",
+        "song_found": "🎵 {title}\n👤 {artist}",
+        "song_none": "🤷 No song found; it may be unknown, or only speech/background noise.",
+        "song_err": "❌ Song recognition isn't responding right now; try again in a few minutes.",
     },
 }
 
@@ -82,7 +111,7 @@ def promo_markup(uid):
 
 
 def find_link(text):
-    for rx in (IG, TT, PIN, XT, SC, SP):
+    for rx in (IG, TT, PIN, XT, SC, SP, YT):
         m = rx.search(text or "")
         if m:
             return m.group(0)
@@ -212,7 +241,7 @@ def list_media(out):
     return [f for f in fs if os.path.splitext(f)[1].lower() in VIDEO | IMAGE | AUDIO]
 
 
-def audio_download(url, out, progress=None, meta=None):
+def audio_download(url, out, progress=None, meta=None, quality="192"):
     import yt_dlp
 
     def hook(d):
@@ -224,7 +253,7 @@ def audio_download(url, out, progress=None, meta=None):
     opts = {"outtmpl": os.path.join(out, "%(id)s.%(ext)s"), "noplaylist": True, "playlist_items": "1", "quiet": True,
             "noprogress": True, "no_warnings": True, "progress_hooks": [hook], "format": "bestaudio/best",
             "socket_timeout": 30, "retries": 5,
-            "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}]}
+            "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": quality}]}
     with yt_dlp.YoutubeDL(opts) as y:
         info = y.extract_info(url, download=True)
     if info.get("entries"):
@@ -299,6 +328,8 @@ def generic_download(url, out, progress=None):
 def download(url, out, progress=None):
     if IG.match(url):
         return ig_download(url, out, progress)
+    if YT.match(url):
+        return yt_default(url, out, progress)
     if SP.match(url):
         return spotify_download(url, out, progress)
     if SC.match(url):
@@ -318,13 +349,13 @@ def is_video(path):
     return os.path.splitext(path)[1].lower() in VIDEO
 
 
-def send_file(chat, path, caption="", reply_to=None, uid=None):
+def send_file(chat, path, caption="", reply_to=None, uid=None, extra=None):
     if os.path.getsize(path) > MAX:
         call("sendMessage", json={"chat_id": chat, "text": t(uid or chat, "big")})
         return None
     audio = os.path.splitext(path)[1].lower() in AUDIO
     method, field = ("sendAudio", "audio") if audio else ("sendVideo", "video") if is_video(path) else ("sendPhoto", "photo")
-    data = {"chat_id": chat, "caption": caption, "reply_markup": json.dumps(promo_markup(uid or chat))}
+    data = {"chat_id": chat, "caption": caption, "reply_markup": json.dumps({"inline_keyboard": (extra or []) + promo_markup(uid or chat)["inline_keyboard"]})}
     if audio and path in AUDIO_META:
         data["title"], data["performer"] = AUDIO_META[path]
     if is_video(path):
@@ -347,9 +378,12 @@ def send_file(chat, path, caption="", reply_to=None, uid=None):
     return r.json().get("result") if r is not None and r.ok else None
 
 
-def edit_text(chat, mid, text):
+def edit_text(chat, mid, text, markup=None):
     try:
-        call("editMessageText", data={"chat_id": chat, "message_id": mid, "text": text})
+        d = {"chat_id": chat, "message_id": mid, "text": text}
+        if markup:
+            d["reply_markup"] = json.dumps(markup)
+        call("editMessageText", data=d)
     except Exception:
         pass
 
@@ -364,6 +398,331 @@ def make_progress(edit, uid):
             edit(t(uid, "dl", p=p))
 
     return progress
+
+
+# ---------- YouTube + song recognition ----------
+import secrets
+from urllib.parse import quote
+
+PENDING = {}  # yt token -> state
+SONGS = {}    # song token -> {"clip": bytes|None, "link": str|None, "t": ts, "res": dict|None, "busy": bool}
+STATE_LOCK = threading.Lock()
+TTL = 3 * 3600
+
+
+def gc_state():
+    now = time.time()
+    with STATE_LOCK:
+        for d in (PENDING, SONGS):
+            for k in [k for k, v in d.items() if now - v["t"] > TTL]:
+                d.pop(k, None)
+        if len(SONGS) > 150:
+            for k in sorted(SONGS, key=lambda k: SONGS[k]["t"])[: len(SONGS) - 150]:
+                SONGS.pop(k, None)
+
+
+def make_clip(path, ss=0, dur=60):
+    """audio-only mp3 sample (mono, small) from a media file; None if it has no audio"""
+    tmp = tempfile.mkdtemp()
+    try:
+        out = os.path.join(tmp, "c.mp3")
+        p = subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", str(ss), "-t", str(dur), "-i", path, "-vn",
+                            "-ac", "1", "-ar", "22050", "-b:a", "64k", out], capture_output=True, timeout=120)
+        if p.returncode or not os.path.exists(out) or os.path.getsize(out) < 3000:
+            return None
+        with open(out, "rb") as f:
+            return f.read()
+    except Exception as e:
+        print("clip fail", str(e)[:100], flush=True)
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def song_token(path, link):
+    clip = make_clip(path)
+    if not clip:
+        return None
+    gc_state()
+    tok = secrets.token_urlsafe(6)
+    with STATE_LOCK:
+        SONGS[tok] = {"clip": clip, "link": link, "t": time.time(), "res": None, "busy": False}
+    return tok
+
+
+def song_rows(uid, tok):
+    return [[{"text": t(uid, "btn_song"), "callback_data": "song:" + tok}]] if tok else []
+
+
+def shazam_recognize(clip):
+    import asyncio
+    from shazamio import Shazam
+    tmp = tempfile.mkdtemp()
+    errs, tried = [], 0
+    try:
+        src = os.path.join(tmp, "c.mp3")
+        with open(src, "wb") as f:
+            f.write(clip)
+        for ss in (0, 15, 30):
+            part = os.path.join(tmp, "p%d.mp3" % ss)
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", str(ss), "-t", "20", "-i", src, "-c", "copy", part],
+                           capture_output=True, timeout=60)
+            if not os.path.exists(part) or os.path.getsize(part) < 6000:
+                break
+            tried += 1
+
+            async def go():
+                sh = Shazam()
+                try:
+                    return await sh.recognize(part)
+                finally:
+                    try:
+                        await sh.close()
+                    except Exception:
+                        pass
+
+            try:
+                o = asyncio.run(go())
+            except Exception as e:
+                errs.append(e)
+                continue
+            tr = o.get("track")
+            if tr:
+                return {"title": tr.get("title") or "", "artist": tr.get("subtitle") or "", "url": tr.get("url") or ""}
+        if tried and len(errs) == tried:
+            raise errs[-1]
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def fetch_clip(link):
+    import yt_dlp
+    from yt_dlp.utils import download_range_func
+    d = tempfile.mkdtemp()
+    try:
+        opts = {"outtmpl": os.path.join(d, "%(id)s.%(ext)s"), "noplaylist": True, "quiet": True, "no_warnings": True,
+                "format": "bestaudio/best", "download_ranges": download_range_func(None, [(0, 60)]),
+                "socket_timeout": 30, "retries": 5}
+        with yt_dlp.YoutubeDL(opts) as y:
+            y.extract_info(link, download=True)
+        for f in os.listdir(d):
+            return make_clip(os.path.join(d, f), 0, 60)
+        return None
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def song_find(cb):
+    uid, m = cb["from"]["id"], cb.get("message")
+    tok = cb["data"].split(":", 1)[1]
+    ent = SONGS.get(tok)
+    if not ent or not m:
+        call("answerCallbackQuery", data={"callback_query_id": cb["id"], "text": t(uid, "expired"), "show_alert": "true"})
+        return
+    with STATE_LOCK:
+        if ent["busy"]:
+            call("answerCallbackQuery", data={"callback_query_id": cb["id"], "text": t(uid, "song_search")})
+            return
+        ent["busy"] = True
+    call("answerCallbackQuery", data={"callback_query_id": cb["id"], "text": t(uid, "song_search")})
+    chat = m["chat"]["id"]
+    r = call("sendMessage", json={"chat_id": chat, "text": t(uid, "song_search"),
+                                  "reply_parameters": {"message_id": m["message_id"], "allow_sending_without_reply": True}}).json()
+    smid = (r.get("result") or {}).get("message_id")
+    try:
+        res = ent["res"]
+        if res is None:
+            clip = ent["clip"] or (fetch_clip(ent["link"]) if ent["link"] else None)
+            if clip:
+                try:
+                    res = shazam_recognize(clip)
+                    with STATE_LOCK:
+                        STATS["songs"] = STATS.get("songs", 0) + 1
+                        if res:
+                            STATS["songs_found"] = STATS.get("songs_found", 0) + 1
+                        STATS_DIRTY[0] = True
+                except Exception as e:
+                    print("shazam err", str(e)[:200], flush=True)
+                    edit_text(chat, smid, t(uid, "song_err"))
+                    return
+            if not res:
+                edit_text(chat, smid, t(uid, "song_none"))
+                return
+            ent["res"] = res
+        q = quote(f'{res["artist"]} {res["title"]}'.strip())
+        rows = [[{"text": "Shazam", "url": res["url"]}] if res["url"] else [],
+                [{"text": "▶️ YouTube", "url": "https://www.youtube.com/results?search_query=" + q},
+                 {"text": "🟢 Spotify", "url": "https://open.spotify.com/search/" + q}]]
+        edit_text(chat, smid, t(uid, "song_found", title=res["title"], artist=res["artist"]),
+                  {"inline_keyboard": [r_ for r_ in rows if r_]})
+    except Exception as e:
+        print("song err", str(e)[:200], flush=True)
+        edit_text(chat, smid, t(uid, "song_err"))
+    finally:
+        ent["busy"] = False
+
+
+def yt_info(url):
+    import yt_dlp
+    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "socket_timeout": 30,
+                           "skip_download": True}) as y:
+        return y.extract_info(url, download=False)
+
+
+def yt_size(f, dur):
+    s = f.get("filesize") or f.get("filesize_approx")
+    if not s and f.get("tbr") and dur:
+        s = f["tbr"] * 1000 / 8 * dur
+    return int(s or 0)
+
+
+def yt_options(info):
+    """[(key, kind, height, est_bytes)] for choices that should fit under the Telegram limit"""
+    dur = info.get("duration") or 0
+    fm = info.get("formats") or []
+    nov = lambda c: c in (None, "none")
+    aud = [f for f in fm if nov(f.get("vcodec")) and not nov(f.get("acodec"))]
+    asz = max([yt_size(f, dur) for f in aud] or [0])
+    opts = []
+    for h in (360, 480, 720):
+        vs = [f for f in fm if not nov(f.get("vcodec")) and f.get("height") == h]
+        if not vs:
+            continue
+        good = [x for x in vs if str(x.get("vcodec", "")).startswith("avc1")] or vs
+        est = max(yt_size(x, dur) + (0 if not nov(x.get("acodec")) else asz) for x in good)
+        if est and est > MAX:
+            continue
+        opts.append(("v%d" % h, "v", h, est))
+    aest = int(dur * 128000 / 8)
+    if aest <= MAX:
+        opts.append(("a", "a", 0, aest))
+    return opts
+
+
+def fmt_dur(sec):
+    sec = int(sec or 0)
+    h, r = divmod(sec, 3600)
+    m, s_ = divmod(r, 60)
+    return "%d:%02d:%02d" % (h, m, s_) if h else "%d:%02d" % (m, s_)
+
+
+def yt_download(url, out, choice, est=0, progress=None, title_hint=""):
+    import yt_dlp
+    if choice == "a":
+        return audio_download(url, out, progress, None, "128")
+    h = int(choice[1:])
+    seen = {}
+
+    def hook(d):
+        if d.get("status") in ("downloading", "finished") and progress:
+            seen[d.get("filename")] = d.get("downloaded_bytes") or d.get("total_bytes") or 0
+            tot = est or d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            if tot:
+                progress(min(99, int(sum(seen.values()) * 100 / tot)))
+
+    opts = {"outtmpl": os.path.join(out, "%(id)s.%(ext)s"), "noplaylist": True, "quiet": True, "noprogress": True,
+            "no_warnings": True, "progress_hooks": [hook], "socket_timeout": 30, "retries": 5,
+            "format": f"bv*[height<={h}][vcodec^=avc1]+ba[ext=m4a]/b[height<={h}][ext=mp4]/bv*[height<={h}]+ba/b[height<={h}]",
+            "merge_output_format": "mp4", "postprocessor_args": {"merger": ["-movflags", "+faststart"]}}
+    with yt_dlp.YoutubeDL(opts) as y:
+        info = y.extract_info(url, download=True)
+    who = info.get("channel") or info.get("uploader") or ""
+    return short(f"▶️ {info.get('title') or ''}" + (f"\n👤 {who}" if who else ""))
+
+
+def yt_default(url, out, progress=None):
+    """inline mode has no buttons: 480p (or lower) video, else audio"""
+    info = yt_info(url)
+    if info.get("is_live") or (info.get("duration") or 0) > 7200:
+        return [], ""
+    opts = yt_options(info)
+    vids = [o for o in opts if o[1] == "v" and o[2] <= 480]
+    pick = max(vids, key=lambda o: o[2]) if vids else next((o for o in opts if o[1] == "a"), None)
+    if not pick:
+        return [], ""
+    cap = yt_download(url, out, pick[0], pick[3], progress)
+    return list_media(out), cap
+
+
+def yt_offer(msg, link, uid):
+    chat = msg["chat"]["id"]
+    reply = {"message_id": msg["message_id"], "allow_sending_without_reply": True}
+    r = call("sendMessage", json={"chat_id": chat, "text": t(uid, "yt_check"), "reply_parameters": reply}).json()
+    if not r.get("ok"):
+        return
+    mid = r["result"]["message_id"]
+    try:
+        info = yt_info(link)
+    except Exception as e:
+        print("yt info fail", str(e)[:200], flush=True)
+        stat_dl(link, msg.get("from"), msg["chat"], ok=False)
+        edit_text(chat, mid, t(uid, "fail"))
+        return
+    if info.get("is_live") or (info.get("duration") or 0) > 7200:
+        edit_text(chat, mid, t(uid, "yt_live"))
+        return
+    opts = yt_options(info)
+    if not opts:
+        edit_text(chat, mid, t(uid, "yt_none"))
+        return
+    gc_state()
+    tok = secrets.token_urlsafe(6)
+    st = {"link": link, "uid": uid, "reply_to": msg["message_id"], "t": time.time(), "busy": False,
+          "est": {o[0]: o[3] for o in opts}}
+    with STATE_LOCK:
+        PENDING[tok] = st
+        SONGS[tok] = {"clip": None, "link": link, "t": time.time(), "res": None, "busy": False}
+    mb = lambda b: (" • ~%d MB" % max(1, round(b / 1048576))) if b else ""
+    rows = [[{"text": "🎬 %dp%s" % (o[2], mb(o[3])), "callback_data": "yt:%s:%s" % (tok, o[0])}] for o in opts if o[1] == "v"]
+    for o in opts:
+        if o[1] == "a":
+            rows.append([{"text": t(uid, "btn_audio") + mb(o[3]), "callback_data": "yt:%s:a" % tok}])
+    rows.append([{"text": t(uid, "btn_song"), "callback_data": "song:" + tok}])
+    edit_text(chat, mid, t(uid, "yt_choose", title=info.get("title") or "", dur=fmt_dur(info.get("duration"))),
+              {"inline_keyboard": rows})
+
+
+def yt_choose(cb):
+    uid, m = cb["from"]["id"], cb.get("message")
+    _, tok, choice = cb["data"].split(":", 2)
+    st = PENDING.get(tok)
+    if not st or not m:
+        call("answerCallbackQuery", data={"callback_query_id": cb["id"], "text": t(uid, "expired"), "show_alert": "true"})
+        return
+    if uid != st["uid"]:
+        call("answerCallbackQuery", data={"callback_query_id": cb["id"], "text": t(uid, "yt_notyours"), "show_alert": "true"})
+        return
+    with STATE_LOCK:
+        if st["busy"]:
+            call("answerCallbackQuery", data={"callback_query_id": cb["id"]})
+            return
+        st["busy"] = True
+    call("answerCallbackQuery", data={"callback_query_id": cb["id"]})
+    chat, mid, link = m["chat"]["id"], m["message_id"], st["link"]
+    out = tempfile.mkdtemp()
+    try:
+        edit_text(chat, mid, t(uid, "dl", p=0))
+        cap = yt_download(link, out, choice, st["est"].get(choice, 0), make_progress(lambda x: edit_text(chat, mid, x), uid))
+        files = list_media(out)
+        if not files:
+            stat_dl(link, cb["from"], m["chat"], ok=False)
+            edit_text(chat, mid, t(uid, "fail"))
+            return
+        edit_text(chat, mid, t(uid, "sending"))
+        stok = song_token(files[0], link)
+        if send_file(chat, files[0], cap, st["reply_to"], uid, song_rows(uid, stok)):
+            stat_dl(link, cb["from"], m["chat"])
+            PENDING.pop(tok, None)
+            call("deleteMessage", data={"chat_id": chat, "message_id": mid})
+        else:
+            edit_text(chat, mid, t(uid, "up_fail"))
+    except Exception as e:
+        stat_dl(link, cb["from"], m["chat"], ok=False)
+        edit_text(chat, mid, t(uid, "err", e=str(e)[:150]))
+    finally:
+        st["busy"] = False
+        shutil.rmtree(out, ignore_errors=True)
 
 
 # ---------- stats (stored in a private GitHub repo) ----------
@@ -416,7 +775,7 @@ def stats_save():
 
 
 def site_of(url):
-    for name, rx in (("instagram", IG), ("tiktok", TT), ("pinterest", PIN), ("x", XT), ("soundcloud", SC), ("spotify", SP)):
+    for name, rx in (("instagram", IG), ("tiktok", TT), ("pinterest", PIN), ("x", XT), ("soundcloud", SC), ("spotify", SP), ("youtube", YT)):
         if rx.search(url):
             return name
     return "other"
@@ -477,6 +836,7 @@ def stats_text():
          "❌ خطاها: %d" % S["fail"],
          "🔎 اینلاین: %d" % S["inline"], "",
          "🌐 سرویس‌ها: " + "، ".join("%s %d" % (k, v) for k, v in S["sites"].items()),
+         "🎵 تشخیص آهنگ: %d (پیدا شده: %d)" % (S.get("songs", 0), S.get("songs_found", 0)),
          "👥 کاربران: %d | گروه‌ها: %d" % (len(S["users"]), len(S["chats"]))]
     if top_u:
         L += ["", "🏆 فعال‌ترین کاربران:"] + ["%s: %d" % (v["name"], v["n"]) for k, v in top_u if v["n"]]
@@ -519,6 +879,9 @@ def handle_message(msg):
         if private:
             call("sendMessage", json={"chat_id": chat, "text": t(uid, "send_link"), "reply_parameters": reply})
         return
+    if YT.match(link):
+        yt_offer(msg, link, uid)
+        return
     r = call("sendMessage", json={"chat_id": chat, "text": t(uid, "dl", p=0), "reply_parameters": reply}).json()
     if not r.get("ok"):
         return
@@ -532,8 +895,10 @@ def handle_message(msg):
             return
         edit_text(chat, mid, t(uid, "sending"))
         sent = 0
+        stok = song_token(files[0], link) if is_video(files[0]) and site_of(link) in ("instagram", "tiktok", "x") else None
         for i, f in enumerate(files[:10]):
-            if send_file(chat, f, caption if i == 0 else "", msg["message_id"] if i == 0 else None, uid):
+            if send_file(chat, f, caption if i == 0 else "", msg["message_id"] if i == 0 else None, uid,
+                         song_rows(uid, stok) if i == 0 else None):
                 sent += 1
         if not sent:
             edit_text(chat, mid, t(uid, "up_fail"))
@@ -614,6 +979,10 @@ def handle_chosen(c):
 def handle_callback(cb):
     data = cb.get("data", "")
     uid = cb["from"]["id"]
+    if data.startswith("yt:"):
+        return yt_choose(cb)
+    if data.startswith("song:"):
+        return song_find(cb)
     if not data.startswith("lang:"):
         return
     LANG[uid] = "en" if data.endswith("en") else "fa"
