@@ -563,11 +563,147 @@ def song_find(cb):
         ent["busy"] = False
 
 
-def yt_info(url):
+# ---------- RapidAPI fallback (YouTube Media Downloader) ----------
+RAPID_HOST = "youtube-media-downloader.p.rapidapi.com"
+API_STATE = {"dead_until": 0}
+
+
+def yt_id(url):
+    m = re.search(r"(?:v=|youtu\.be/|shorts/|live/)([\w\-]{11})", url)
+    return m.group(1) if m else None
+
+
+def api_details(url):
+    key = os.environ.get("RAPIDAPI_KEY", "").strip()
+    vid = yt_id(url)
+    if not key or not vid:
+        raise RuntimeError("api not configured")
+    if time.time() < API_STATE["dead_until"]:
+        raise RuntimeError("api quota exhausted")
+    r = requests.get("https://%s/v2/video/details" % RAPID_HOST, params={"videoId": vid},
+                     headers={"x-rapidapi-key": key, "x-rapidapi-host": RAPID_HOST}, timeout=40)
+    if r.status_code in (429, 403):
+        API_STATE["dead_until"] = time.time() + 1800
+        raise RuntimeError("api quota/denied %d" % r.status_code)
+    j = r.json()
+    if r.status_code != 200 or j.get("errorId") != "Success":
+        raise RuntimeError("api error %s" % str(j)[:100])
+    print("rapidapi used, remaining:", r.headers.get("X-RateLimit-Requests-Remaining"), flush=True)
+    return {"title": j.get("title") or "", "duration": j.get("lengthSeconds") or 0,
+            "is_live": bool(j.get("isLiveStream") or j.get("isLiveNow")),
+            "channel": (j.get("channel") or {}).get("name", ""), "_api": j}
+
+
+def api_items(j, key):
+    v = j.get(key) or {}
+    return (v.get("items") if isinstance(v, dict) else v) or []
+
+
+def api_pick(j, h):
+    """(video item, audio item) for a height: avc1 mp4 video-only + aac m4a audio, or a progressive mp4"""
+    vs = [x for x in api_items(j, "videos") if x.get("height") == h and x.get("url")]
+    prog = [x for x in vs if x.get("hasAudio") and x.get("extension") == "mp4"]
+    if prog:
+        return min(prog, key=lambda x: int(x.get("size") or 0)), None
+    vv = [x for x in vs if not x.get("hasAudio") and x.get("extension") == "mp4" and "avc1" in x.get("mimeType", "")]
+    if not vv:
+        return None, None
+    au = [x for x in api_items(j, "audios") if x.get("url") and x.get("extension") == "m4a"]
+    if not au:
+        return None, None
+    return min(vv, key=lambda x: int(x.get("size") or 0)), min(au, key=lambda x: int(x.get("size") or 0))
+
+
+def api_options(info):
+    j = info["_api"]
+    opts = []
+    for h in (360, 480, 720):
+        v, a = api_pick(j, h)
+        if not v:
+            continue
+        est = int(v.get("size") or 0) + (int(a.get("size") or 0) if a else 0)
+        if est and est > MAX:
+            continue
+        opts.append(("v%d" % h, "v", h, est))
+    if [x for x in api_items(j, "audios") if x.get("url")]:
+        aest = int((int(info.get("duration") or 0)) * 128000 / 8)
+        if aest <= MAX:
+            opts.append(("a", "a", 0, aest))
+    return opts
+
+
+def fetch_url(url, dest, progress=None, base=0, total=0):
+    """googlevideo links answer only to Range requests: download in 8 MB pieces"""
+    got, step, size = 0, 8 * 1024 * 1024, None
+    with open(dest, "wb") as f:
+        while size is None or got < size:
+            r = requests.get(url, timeout=60, headers={"User-Agent": "Mozilla/5.0", "Range": "bytes=%d-%d" % (got, got + step - 1)})
+            if r.status_code not in (200, 206):
+                raise RuntimeError("download http %d" % r.status_code)
+            if size is None:
+                cr = r.headers.get("Content-Range", "")
+                size = int(cr.split("/")[-1]) if "/" in cr and cr.split("/")[-1].isdigit() else len(r.content)
+                if size > 80 * 1024 * 1024:
+                    raise RuntimeError("too big")
+            if not r.content:
+                break
+            f.write(r.content)
+            got += len(r.content)
+            if progress and total:
+                progress(min(99, int((base + got) * 100 / total)))
+    return got
+
+
+def api_download(info, out, choice, progress=None):
+    j = info["_api"]
+    who = info.get("channel") or ""
+    cap = short(f"▶️ {info.get('title') or ''}" + (f"\n👤 {who}" if who else ""))
+    if choice == "a":
+        au = [x for x in api_items(j, "audios") if x.get("url")]
+        pick = min([x for x in au if x.get("extension") == "m4a"] or au, key=lambda x: abs(int(x.get("size") or 0) - 3000000))
+        raw = os.path.join(out, "a.src")
+        fetch_url(pick["url"], raw, progress, 0, int(pick.get("size") or 0))
+        dst = os.path.join(out, "%s.mp3" % (j.get("id") or "audio"))
+        pr = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", raw, "-vn", "-b:a", "128k", dst], capture_output=True, timeout=600)
+        os.remove(raw)
+        if pr.returncode:
+            raise RuntimeError("ffmpeg audio fail")
+        return cap
+    h = int(choice[1:])
+    v, a = api_pick(j, h)
+    if not v:
+        raise RuntimeError("no such quality")
+    tot = int(v.get("size") or 0) + (int(a.get("size") or 0) if a else 0)
+    vp = os.path.join(out, "v.mp4")
+    n = fetch_url(v["url"], vp, progress, 0, tot)
+    dst = os.path.join(out, "%s.mp4" % (j.get("id") or "video"))
+    if a:
+        ap = os.path.join(out, "a.m4a")
+        fetch_url(a["url"], ap, progress, n, tot)
+        pr = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", vp, "-i", ap, "-c", "copy", "-movflags", "+faststart", dst],
+                            capture_output=True, timeout=600)
+        os.remove(vp)
+        os.remove(ap)
+        if pr.returncode:
+            raise RuntimeError("ffmpeg merge fail")
+    else:
+        os.replace(vp, dst)
+    return cap
+
+
+def yt_info_dlp(url):
     import yt_dlp
     with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "socket_timeout": 30,
                            "skip_download": True}) as y:
         return y.extract_info(url, download=False)
+
+
+def yt_info(url):
+    try:
+        return yt_info_dlp(url)
+    except Exception as e:
+        print("yt-dlp info fail -> rapidapi:", str(e)[:120], flush=True)
+        return api_details(url)
 
 
 def yt_size(f, dur):
@@ -579,6 +715,8 @@ def yt_size(f, dur):
 
 def yt_options(info):
     """[(key, kind, height, est_bytes)] for choices that should fit under the Telegram limit"""
+    if info.get("_api"):
+        return api_options(info)
     dur = info.get("duration") or 0
     fm = info.get("formats") or []
     nov = lambda c: c in (None, "none")
@@ -607,7 +745,22 @@ def fmt_dur(sec):
     return "%d:%02d:%02d" % (h, m, s_) if h else "%d:%02d" % (m, s_)
 
 
-def yt_download(url, out, choice, est=0, progress=None, title_hint=""):
+def yt_download(url, out, choice, est=0, progress=None, api_info=None):
+    if api_info:
+        return api_download(api_info, out, choice, progress)
+    try:
+        return yt_download_dlp(url, out, choice, est, progress)
+    except Exception as e:
+        print("yt-dlp download fail -> rapidapi:", str(e)[:120], flush=True)
+        for f in os.listdir(out):
+            try:
+                os.remove(os.path.join(out, f))
+            except Exception:
+                pass
+        return api_download(api_details(url), out, choice, progress)
+
+
+def yt_download_dlp(url, out, choice, est=0, progress=None):
     import yt_dlp
     if choice == "a":
         return audio_download(url, out, progress, None, "128")
@@ -641,7 +794,7 @@ def yt_default(url, out, progress=None):
     pick = max(vids, key=lambda o: o[2]) if vids else next((o for o in opts if o[1] == "a"), None)
     if not pick:
         return [], ""
-    cap = yt_download(url, out, pick[0], pick[3], progress)
+    cap = yt_download(url, out, pick[0], pick[3], progress, info if info.get("_api") else None)
     return list_media(out), cap
 
 
@@ -669,7 +822,7 @@ def yt_offer(msg, link, uid):
     gc_state()
     tok = secrets.token_urlsafe(6)
     st = {"link": link, "uid": uid, "reply_to": msg["message_id"], "t": time.time(), "busy": False,
-          "est": {o[0]: o[3] for o in opts}}
+          "est": {o[0]: o[3] for o in opts}, "api": info if info.get("_api") else None}
     with STATE_LOCK:
         PENDING[tok] = st
         SONGS[tok] = {"clip": None, "link": link, "t": time.time(), "res": None, "busy": False}
@@ -703,7 +856,7 @@ def yt_choose(cb):
     out = tempfile.mkdtemp()
     try:
         edit_text(chat, mid, t(uid, "dl", p=0))
-        cap = yt_download(link, out, choice, st["est"].get(choice, 0), make_progress(lambda x: edit_text(chat, mid, x), uid))
+        cap = yt_download(link, out, choice, st["est"].get(choice, 0), make_progress(lambda x: edit_text(chat, mid, x), uid), st.get("api"))
         files = list_media(out)
         if not files:
             stat_dl(link, cb["from"], m["chat"], ok=False)
