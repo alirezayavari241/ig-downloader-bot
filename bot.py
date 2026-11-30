@@ -37,6 +37,7 @@ TX = {
         "need_start": "❌ اول تو پیوی من /start رو بزن، بعد دوباره امتحان کن.",
         "inl_title": "⬇️ دانلود و ارسال",
         "set": "✅ زبان: فارسی",
+        "btn": "🤖 دانلودر اینستاگرام، تیک‌تاک و ...",
     },
     "en": {
         "pick": "🌐 زبان را انتخاب کن / Choose your language",
@@ -58,6 +59,7 @@ TX = {
         "need_start": "❌ Send /start to me in a private chat first, then try again.",
         "inl_title": "⬇️ Download & send",
         "set": "✅ Language: English",
+        "btn": "🤖 Instagram, TikTok & more downloader",
     },
 }
 
@@ -70,6 +72,13 @@ def t(uid, key, **kw):
 def lang_keyboard():
     return {"inline_keyboard": [[{"text": "🇮🇷 فارسی", "callback_data": "lang:fa"},
                                  {"text": "🇬🇧 English", "callback_data": "lang:en"}]]}
+
+
+BOT_USER = os.environ.get("BOT_USERNAME", "HedexDl_bot")
+
+
+def promo_markup(uid):
+    return {"inline_keyboard": [[{"text": t(uid, "btn"), "url": f"https://t.me/{BOT_USER}"}]]}
 
 
 def find_link(text):
@@ -315,7 +324,7 @@ def send_file(chat, path, caption="", reply_to=None, uid=None):
         return None
     audio = os.path.splitext(path)[1].lower() in AUDIO
     method, field = ("sendAudio", "audio") if audio else ("sendVideo", "video") if is_video(path) else ("sendPhoto", "photo")
-    data = {"chat_id": chat, "caption": caption}
+    data = {"chat_id": chat, "caption": caption, "reply_markup": json.dumps(promo_markup(uid or chat))}
     if audio and path in AUDIO_META:
         data["title"], data["performer"] = AUDIO_META[path]
     if is_video(path):
@@ -589,7 +598,8 @@ def handle_chosen(c):
         else:
             typ, fid = "document", res["document"]["file_id"]
         import json
-        r = call("editMessageMedia", data={"inline_message_id": imid, "media": json.dumps({"type": typ, "media": fid, "caption": caption})})
+        r = call("editMessageMedia", data={"inline_message_id": imid, "media": json.dumps({"type": typ, "media": fid, "caption": caption}),
+                                                                 "reply_markup": json.dumps(promo_markup(user))})
         if r.ok:
             stat_dl(link, c["from"], inline=True)
             call("deleteMessage", data={"chat_id": user, "message_id": res["message_id"]})
